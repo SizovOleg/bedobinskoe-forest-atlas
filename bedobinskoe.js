@@ -12,6 +12,10 @@
   const textVolume = m => priceArea(m) > 0 ? fmt(sumVolume(m)/1000,1) : sumArea(m) > 0 ? "н/д" : "н/о";
   const ratio = (x,total) => total ? fmt(100*x/total,1)+" %" : "н/д";
   const create = (tag, text) => {const node=document.createElement(tag);node.textContent=text;return node;};
+  function ownerName(key) {
+    const [name, affiliation] = data.owners[key];
+    return affiliation.split(" · ")[0] === "Сегежа" ? create("strong",name) : document.createTextNode(name);
+  }
   function link(label, url) {
     const node=create("a",label);node.href=url;node.target="_blank";node.rel="noopener noreferrer";return node;
   }
@@ -24,7 +28,7 @@
       el("sources").append(item);
     }
   }
-  const map=L.map("map",{scrollWheelZoom:false,attributionControl:false,preferCanvas:true});
+  const map=L.map("map",{scrollWheelZoom:true,attributionControl:false,preferCanvas:true});
   const boundary=L.geoJSON(data.boundary,{interactive:false,style:{weight:1.6,color:"#879b86",fillColor:"#dfe8d6",fillOpacity:.65}}).addTo(map);
   const group=L.featureGroup().addTo(map);
   const cache=new Map(),pending=new Map();
@@ -120,7 +124,8 @@
     });
     for(const k of sort){
       const tr=document.createElement("tr"), name=document.createElement("td");
-      const button=create("button",data.owners[k][0]);
+      const button=document.createElement("button");
+      button.append(ownerName(k));
       button.setAttribute("aria-pressed", String(selection===k));
       button.onclick=e=>{e.stopPropagation();chooseOwner(selection===k?"":k);};
       tr.onclick=()=>chooseOwner(selection===k?"":k);
@@ -135,7 +140,9 @@
   function popup(c,year) {
     const box=document.createElement("div");
     box.append(create("b","Квартал "+c.q+" · "+c.uid.split(":").at(-1)));
-    box.append(create("p",data.owners[c.owner][0]));
+    const owner=document.createElement("p");
+    owner.append(ownerName(c.owner));
+    box.append(owner);
     const basis=c.owner==="unknown"?"Правообладатель требует проверки":c.basis==="registry"?"Поквартальная запись ЛесЕГАИС с ИНН":c.basis==="documents"?"Связь по номерам и датам документов":historic.has(c.owner)?"Исторический контур договора":"Совпадение с перечнем кварталов и выделов";
     box.append(create("p",basis),create("p",c.kind+" · "+c.status));
     if(c.owner==="unknown" && c.candidates.length) box.append(create("p","В архивной записи квартала: "+c.candidates.map(k=>data.owners[k][0]).join(", ")));
