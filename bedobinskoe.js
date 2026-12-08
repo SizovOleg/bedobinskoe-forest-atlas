@@ -12,9 +12,10 @@
   const textVolume = m => priceArea(m) > 0 ? fmt(sumVolume(m)/1000,1) : sumArea(m) > 0 ? "н/д" : "н/о";
   const ratio = (x,total) => total ? fmt(100*x/total,1)+" %" : "н/д";
   const create = (tag, text) => {const node=document.createElement(tag);node.textContent=text;return node;};
+  const isSegezha = key => data.owners[key][1].split(" · ")[0] === "Сегежа";
   function ownerName(key) {
-    const [name, affiliation] = data.owners[key];
-    return affiliation.split(" · ")[0] === "Сегежа" ? create("strong",name) : document.createTextNode(name);
+    const name=data.owners[key][0];
+    return isSegezha(key) ? create("strong",name) : document.createTextNode(name);
   }
   function link(label, url) {
     const node=create("a",label);node.href=url;node.target="_blank";node.rel="noopener noreferrer";return node;
@@ -28,9 +29,48 @@
       el("sources").append(item);
     }
   }
-  const map=L.map("map",{scrollWheelZoom:true,attributionControl:false,preferCanvas:true});
+  const map=L.map("map",{scrollWheelZoom:true,attributionControl:false,preferCanvas:true,zoomSnap:.25,minZoom:3,maxZoom:18});
   const boundary=L.geoJSON(data.boundary,{interactive:false,style:{weight:1.6,color:"#879b86",fillColor:"#dfe8d6",fillOpacity:.65}}).addTo(map);
+  const mappedQuarter=new Map(window.BEDOBA_TENURE.map(({properties})=>[properties.uid,properties]));
+  function leaseStyle({properties:{owner}}) {
+    const image=el("satellite").checked, selection=el("owner").value;
+    const muted=Boolean(selection && owner!==selection), groupLand=isSegezha(owner), archived=historic.has(owner);
+    const color=groupLand?(image?"#79daff":"#185ca7"):archived?(image?"#e1d7ec":"#776e81"):(image?"#ffdb9e":"#916638");
+    const fillColor=groupLand?(image?"#36adff":"#57a3ef"):archived?"#b8aebd":"#dfaf70";
+    const fillOpacity=image ? (groupLand ? .25 : archived ? .04 : .13) : (groupLand ? .55 : archived ? .13 : .34);
+    return {color,fillColor,weight:groupLand?1.6:1,opacity:muted ? .36 : .95,fillOpacity:muted?fillOpacity*.38:fillOpacity,dashArray:archived?"4 3":null};
+  }
+  function leasePopup(p) {
+    const box=document.createElement("div");
+    box.append(create("b","Квартал "+p.quarter));
+    const company=document.createElement("p");company.append(ownerName(p.owner));box.append(company);
+    if(isSegezha(p.owner))box.append(create("p","Группа «Сегежа» · договор "+p.contract));
+    box.append(create("p",p.labels?"Часть квартала по перечню выделов":"Контур квартала по перечню аренды"));
+    if(historic.has(p.owner))box.append(create("p","Архивная привязка. Держатель договора на дату рубки требует подтверждения."));
+    data.owners[p.owner][3].forEach((url,i)=>box.append(link("Источник "+(i+1),url)," "));
+    return box;
+  }
+  const leases=L.geoJSON(window.BEDOBA_TENURE,{
+    style:leaseStyle,onEachFeature:(f,layer)=>layer.bindPopup(()=>leasePopup(f.properties),{maxHeight:230})
+  }).addTo(map);
   const group=L.featureGroup().addTo(map);
+  const satellite=L.tileLayer("imagery/{z}/{x}/{y}.webp",{minNativeZoom:7,maxNativeZoom:12,maxZoom:18,
+    bounds:[[58.56,96.70],[59.94,98.99]],noWrap:true,updateWhenIdle:true});
+  satellite.on("loading",()=>{el("satstatus").hidden=true;});
+  satellite.on("tileerror",()=>{
+    if(!el("satellite").checked)return;
+    el("satstatus").textContent="Не все спутниковые тайлы загрузились. Для повторной загрузки выключите и включите подложку.";
+    el("satstatus").hidden=false;
+  });
+  el("satellite").onchange=()=>{
+    const on=el("satellite").checked;
+    if(on)satellite.addTo(map);else satellite.remove();
+    el("satcredit").hidden=!on;el("satstatus").hidden=true;
+    boundary.setStyle({color:on?"#e9f0e2":"#879b86",fillOpacity:on?0:.65});
+    leases.setStyle(leaseStyle);
+    group.eachLayer(layer=>layer.setStyle(cutStyle));
+    drawStands();
+  };
   const cache=new Map(),pending=new Map();
   const qgrid=L.layerGroup().addTo(map), standLayer=L.layerGroup().addTo(map);
   map.createPane("bedobaStands").style.zIndex="410";
@@ -51,6 +91,11 @@
   function standPopup(q,row) {
     const [uid,label,oid,card]=row,box=document.createElement("div");
     box.append(create("b","Квартал "+q[1]+" · Выдел "+label),create("p",uid));
+    const lease=mappedQuarter.get(q[0]);
+    if(lease && (!lease.labels || lease.labels.includes(Number(label)))) {
+      const owner=create("p",historic.has(lease.owner)?"Архивный контур: ":"Аренда по документам: ");
+      owner.append(ownerName(lease.owner));box.append(owner);
+    }
     for (const key of ["tree_species","timber_stock","age_group","taxation_date"]) if(card[key]!=null) box.append(create("p",fields[key]+": "+card[key]));
     const full=document.createElement("details");full.append(create("summary","Все поля карточки"));
     for(const [k,v] of Object.entries(card))full.append(create("p",(fields[k]||k)+": "+(typeof v==="object"?JSON.stringify(v):v)));
@@ -78,7 +123,11 @@
       if(revision!==version)return;
       let n=0;
       for(const q of visible) for(const row of cache.get(q[0])||[]){
-        const layer=L.geoJSON(row[4],{pane:"bedobaStands",style:{color:"#42785c",weight:1,fillColor:"#92b290",fillOpacity:.14}});
+        const lease=mappedQuarter.get(q[0]);
+        const blue=lease && isSegezha(lease.owner) && (!lease.labels || lease.labels.includes(Number(row[1])));
+        const image=el("satellite").checked;
+        const stroke=blue?(image?"#a8e7ff":"#2467aa"):(image?"#e0e7d4":"#687f6e");
+        const layer=L.geoJSON(row[4],{pane:"bedobaStands",style:{color:stroke,weight:.85,fillColor:stroke,fillOpacity:image ? .025 : .055}});
         if(!bounds.intersects(layer.getBounds()))continue;
         layer.bindPopup(()=>standPopup(q,row),{maxHeight:280,maxWidth:305});
         layer.addTo(standLayer);n++;
@@ -155,19 +204,27 @@
     box.append(link("Карточка ФГИС ЛК ↗",official+encodeURIComponent(c.oid)));
     return box;
   }
+  function cutStyle({properties:p}) {
+    const image=el("satellite").checked;
+    const fillColor=p.current?(image?"#58d29a":"#225f49"):p.likely?(image?"#ffab40":"#a75e1e"):(image?"#edf0e3":"#9ea998");
+    const blue=isSegezha(p.owner);
+    return {color:blue?(image?"#76d7ff":"#164f97"):fillColor,fillColor,weight:blue?1.6:1.2,fillOpacity:(p.current||p.likely) ? .85 : .32};
+  }
   function populateMap(scope,year,focus) {
     group.clearLayers();
+    leases.setStyle(leaseStyle);
     const cuts=data.cuts.filter(c=>scope.includes(c.owner));
     for(const c of cuts) {
       const current=c.years[year][0]>0;
       const likely=year==="2026" && c.extra[0]>0;
-      const color=current?"#225f49":likely?"#a75e1e":"#9ea998";
-      const layer=L.geoJSON(c.geometry,{style:{weight:1.2,color,fillColor:color,fillOpacity:(current||likely) ? .85 : .30}});
+      const feature={type:"Feature",properties:{current,likely,owner:c.owner},geometry:c.geometry};
+      const layer=L.geoJSON(feature,{style:cutStyle});
       layer.bindPopup(()=>popup(c,year));layer.addTo(group);
     }
-    if(focus && group.getLayers().length) map.fitBounds(group.getBounds(),{padding:[12,12],maxZoom:12});
-    else fullExtent();
-    el("mapcount").textContent=fmt(cuts.length)+" лесосек из реестра. Цвет показывает результат расчёта за "+year+" год.";
+    const extent=group.getBounds();
+    if(focus)leases.eachLayer(layer=>{if(scope.includes(layer.feature.properties.owner))extent.extend(layer.getBounds());});
+    if(focus && extent.isValid())map.fitBounds(extent,{padding:[12,12],maxZoom:12});else fullExtent();
+    el("mapcount").textContent=fmt(cuts.length)+" лесосек из реестра. Заливка лесосек показывает результат за "+year+" год.";
   }
   function render() {
     const owner=el("owner").value, scope=owner?[owner]:keys, year=el("year").value;
