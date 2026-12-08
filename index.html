@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#183c32"><title>Бедобинское | Лесозаготовки</title>
-<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="bedobinskoe.css?v=3">
+<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="bedobinskoe.css?v=5">
 </head><body>
 <header><div class="topinner"><a class="brand" href="index.html">Лесной атлас</a><nav aria-label="Разделы"><a href="#district-map">Карта выделов</a><a href="index.html" aria-current="page">Лесозаготовки</a></nav></div></header>
 <main>
@@ -20,14 +20,25 @@
 <p class="legendnote">* Доля площади учтённых сплошных лесосек с выявленной потерей полога за выбранный период. «н/о» означает, что методом не обнаружена подходящая потеря. «н/д» означает, что данных для расчёта недостаточно.</p></div>
 <div class="mapbox">
 <div class="maphead"><h3>Карта</h3><button id="fit">Вся территория</button><button id="enlarge" aria-pressed="false">Развернуть</button></div>
-<div class="maptools"><div class="mapchecks"><label><input id="stands" type="checkbox"> Выделы</label><label title="Спутниковая мозаика Sentinel-2 за 2021 год"><input id="satellite" type="checkbox"> Спутник</label><label><input id="ortho" type="checkbox" aria-describedby="orthocredit"> Ортофото ЕЭКО</label></div>
+<div class="maptools"><div class="mapchecks"><label><input id="satellite" type="checkbox"> Sentinel-2 · 2021</label><label><input id="roscosmos" type="checkbox"> ДЗЗ Роскосмоса</label><label><input id="ortho" type="checkbox" aria-describedby="orthocredit"> Ортофото ЕЭКО</label></div>
 <form id="quarterform"><label for="qsearch">Квартал</label> <input id="qsearch" type="number" min="1" max="768" required placeholder="№"><button>Найти</button></form></div>
 <div id="map" aria-label="Карта участков аренды, лесосек и выделов"></div>
-<div class="legend ownership"><b>Аренда</b><span><i class="own-group"></i>Сегежа</span><span><i class="own-neighbor"></i>Соседние арендаторы</span><span><i class="own-historic"></i>Архивный контур</span><span><i class="own-unknown"></i>Без привязки</span></div>
-<div class="legend"><b>Лесосеки</b><span><i class="c1"></i>Потеря в периоде</span><span><i class="c2"></i>Вероятная по документам</span><span><i class="c3"></i>Прочие лесосеки</span></div>
+<div class="legend" role="group" aria-label="Лесоустройство"><b>Лесоустройство</b>
+<label><input id="quarters" type="checkbox">Кварталы</label><label><input id="stands" type="checkbox">Выделы</label></div>
+<div class="legend ownership" role="group" aria-label="Аренда"><b>Аренда</b>
+<label><input data-layer="segezha" type="checkbox" checked><i class="own-group"></i>Сегежа</label>
+<label><input data-layer="neighbors" type="checkbox" checked><i class="own-neighbor"></i>Соседние арендаторы</label>
+<label><input data-layer="archive" type="checkbox" checked><i class="own-historic"></i>Архивный контур</label>
+<label><input data-layer="unassigned" type="checkbox" checked><i class="own-unknown"></i>Без привязки</label></div>
+<div class="legend" role="group" aria-label="Лесосеки"><b>Лесосеки</b>
+<label><input data-layer="observed" type="checkbox" checked><i class="c1"></i>Потеря в периоде</label>
+<label><input data-layer="probable" type="checkbox" checked><i class="c2"></i>Вероятная по документам</label>
+<label><input data-layer="other" type="checkbox" checked><i class="c3"></i>Прочие лесосеки</label></div>
 <p id="satcredit" hidden><a href="https://esa-worldcover.org/en/data-access" target="_blank" rel="noopener">© ESA WorldCover project 2021</a> / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium</p>
-<p id="orthocredit" hidden>Ортофотопланы ГИС ЕЭКО поступают из <a href="https://pub.fgislk.gov.ru/map/" target="_blank" rel="noopener">публичной лесной карты ФГИС ЛК</a>. Там, где источник возвращает прозрачные тайлы, видна карта под ними.</p>
+<p id="orthocredit" hidden>Ортофото покрывает часть лесничества. Включите «ДЗЗ Роскосмоса», чтобы видеть снимки и в промежутках. <a href="https://pub.fgislk.gov.ru/map/" target="_blank" rel="noopener">Ортофото ГИС ЕЭКО на карте ФГИС ЛК</a></p>
 <p id="orthostatus" role="status" hidden></p>
+<p id="roscredit" hidden>Спутниковое покрытие из разновременных съёмок. © <a href="https://www.roscosmos.ru/" target="_blank" rel="noopener">Госкорпорация «Роскосмос»</a> · <a href="https://bbp.ntsomz.ru/" target="_blank" rel="noopener">Банк базовых продуктов</a></p>
+<p id="rosstatus" role="status" hidden>Часть снимков Роскосмоса не загрузилась.</p>
 <p id="satstatus" role="status" hidden></p><p id="mapcount"></p><p id="standstatus" aria-live="polite"></p></div></div>
 </section>
 <section class="quality"><h2>Охват расчёта</h2><div class="qualitygrid" id="quality"></div><p id="evidence"></p><p id="coverage"></p><p><a href="https://github.com/SizovOleg/bedobinskoe-forest-atlas/releases/download/2026-12-08/bedobinskoe_2025_2026.gpkg" download>Скачать карту и полную таксацию в GeoPackage ↓</a></p></section>
@@ -48,4 +59,4 @@
 <p id="dates"></p><p class="sources"><a href="https://pub.fgislk.gov.ru/map/">Публичная карта ФГИС ЛК</a><a href="https://hcvf.ru/ru/maps/hcvf-krasnoyarsk">Слой аренды ЛВПЦ</a><a href="https://storage.googleapis.com/earthenginepartners-hansen/GFC-2025-v1.13/download.html">Hansen GFC 2025</a><a href="https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a">Sentinel-2 L2A</a><a href="https://www.consultant.ru/document/cons_doc_LAW_520372/96c60c11ee5b73882df84a7de3c4fb18f1a01961/">Форма 1-ИЛ</a></p>
 <h3>Документы по контурам</h3><ul id="sources"></ul><button id="exportCuts">Скачать перечень лесосек CSV ↓</button>
 </div></details>
-</main><script src="vendor/leaflet.js"></script><script src="data/q/bedoba_result.js"></script><script src="data/q/bedoba_tenure.js"></script><script src="bedobinskoe.js?v=4"></script></body></html>
+</main><script src="vendor/leaflet.js"></script><script src="data/q/bedoba_result.js"></script><script src="data/q/bedoba_tenure.js?v=5"></script><script src="bedobinskoe.js?v=5"></script></body></html>

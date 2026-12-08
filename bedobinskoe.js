@@ -29,11 +29,16 @@
       el("sources").append(item);
     }
   }
-  const map=L.map("map",{scrollWheelZoom:true,attributionControl:false,preferCanvas:true,zoomSnap:.25,minZoom:3,maxZoom:18});
+  const map=L.map("map",{scrollWheelZoom:true,attributionControl:false,zoomSnap:.25,maxBoundsViscosity:1,bounceAtZoomLimits:false,maxZoom:18});
   const boundary=L.geoJSON(data.boundary,{interactive:false,style:{weight:1.6,color:"#879b86",fillColor:"#dfe8d6",fillOpacity:.65}}).addTo(map);
-  const mappedQuarter=new Map(window.BEDOBA_TENURE.map(({properties})=>[properties.uid,properties]));
+  const districtBounds=boundary.getBounds(), travelBounds=districtBounds.pad(.04);
+  map.setMaxBounds(travelBounds);
+  const knownTenure=window.BEDOBA_TENURE.filter(f=>f.properties.owner!=="unknown");
+  const mappedQuarter=new Map(knownTenure.map(({properties})=>[properties.uid,properties]));
+  const satelliteVisible=()=>el("satellite").checked || el("roscosmos").checked;
   function leaseStyle({properties:{owner}}) {
-    const image=el("satellite").checked, selection=el("owner").value;
+    const image=satelliteVisible(), selection=el("owner").value;
+    if(owner==="unknown")return {color:image?"#c8d0c3":"#bac4b8",weight:.65,fillColor:"#eef1e8",fillOpacity:image ? .04 : .27};
     const muted=Boolean(selection && owner!==selection), groupLand=isSegezha(owner), archived=historic.has(owner);
     const color=groupLand?(image?"#79daff":"#185ca7"):archived?(image?"#e1d7ec":"#776e81"):(image?"#ffdb9e":"#916638");
     const fillColor=groupLand?(image?"#36adff":"#57a3ef"):archived?"#b8aebd":"#dfaf70";
@@ -42,27 +47,62 @@
   }
   function leasePopup(p) {
     const box=document.createElement("div");
-    box.append(create("b","Квартал "+p.quarter));
+    box.append(create("b","Квартал "+p.quarter),create("p","Учётный номер "+p.uid));
+    if(p.owner==="unknown"){
+      box.append(create("p",p.partial?"Часть квартала без однозначной привязки к арендатору.":"Арендатор по доступным данным однозначно не установлен."),link("Границы кварталов ФГИС ЛК ↗","https://pub.fgislk.gov.ru/map/"));
+      return box;
+    }
     const company=document.createElement("p");company.append(ownerName(p.owner));box.append(company);
-    if(isSegezha(p.owner))box.append(create("p","Группа «Сегежа» · договор "+p.contract));
+    if(isSegezha(p.owner))box.append(create("p","Группа «Сегежа»"+(p.contract?" · договор "+p.contract:"")));
     box.append(create("p",p.labels?"Часть квартала по перечню выделов":"Контур квартала по перечню аренды"));
+    if(p.labels)box.append(create("p","Выделы "+p.labels.join(", ")));
     if(historic.has(p.owner))box.append(create("p","Архивная привязка. Держатель договора на дату рубки требует подтверждения."));
     data.owners[p.owner][3].forEach((url,i)=>box.append(link("Источник "+(i+1),url)," "));
     return box;
   }
-  const leases=L.geoJSON(window.BEDOBA_TENURE,{
-    style:leaseStyle,onEachFeature:(f,layer)=>layer.bindPopup(()=>leasePopup(f.properties),{maxHeight:230})
-  }).addTo(map);
-  const group=L.featureGroup().addTo(map);
+  map.createPane("bedobaTenure").style.zIndex="402";
+  const leases={};
+  for(const key of ["segezha","neighbors","archive","unassigned"]){
+    leases[key]=L.geoJSON(null,{pane:"bedobaTenure",style:leaseStyle,
+      onEachFeature:(f,layer)=>layer.bindPopup(()=>leasePopup(f.properties),{maxHeight:230})});
+  }
+  for(const feature of window.BEDOBA_TENURE){
+    const owner=feature.properties.owner;
+    const key=owner==="unknown"?"unassigned":isSegezha(owner)?"segezha":historic.has(owner)?"archive":"neighbors";
+    leases[key].addData(feature);
+  }
+  const cutRecords=new Map(data.cuts.map(c=>[c.uid,c]));
+  const cutLayers={};
+  for(const [key,zIndex] of [["other",405],["probable",406],["observed",407]]){
+    const pane="cuts-"+key;
+    map.createPane(pane).style.zIndex=String(zIndex);
+    cutLayers[key]=L.geoJSON(null,{pane,style:cutStyle,onEachFeature:(f,layer)=>{
+      layer.bindPopup(()=>popup(cutRecords.get(f.properties.uid),el("year").value),{maxHeight:250});
+    }});
+  }
+  const overlays={...leases,...cutLayers};
+  for(const input of document.querySelectorAll("input[data-layer]")){
+    const layer=overlays[input.dataset.layer];
+    if(input.checked)layer.addTo(map);
+    input.onchange=()=>{
+      if(input.checked)layer.addTo(map);else layer.remove();
+      if(input.dataset.layer in cutLayers)updateCutCount();
+    };
+  }
   const satellite=L.tileLayer("imagery/{z}/{x}/{y}.webp",{minNativeZoom:7,maxNativeZoom:12,maxZoom:18,
     bounds:[[58.56,96.70],[59.94,98.99]],noWrap:true,updateWhenIdle:true,zIndex:1});
   const ortho=L.tileLayer("https://pub.fgislk.gov.ru/plk/mapproxy-eeko/wmts/eeko-orto/webmercator/{z}/{x}/{y}.png",{
-    maxZoom:18,noWrap:true,updateWhenIdle:true,zIndex:2
+    bounds:travelBounds,maxZoom:18,noWrap:true,updateWhenIdle:true,zIndex:3
   });
+  const roscosmos=L.tileLayer("https://maps.ntsomz.ru/tile_service/tiles/{z}/{x}/{y}.jpeg",{
+    bounds:travelBounds,maxZoom:18,noWrap:true,updateWhenIdle:true,zIndex:2
+  });
+  roscosmos.on("loading",()=>{el("rosstatus").hidden=true;});
+  roscosmos.on("tileerror",()=>{if(map.hasLayer(roscosmos))el("rosstatus").hidden=false;});
   ortho.on("loading",()=>{el("orthostatus").hidden=true;});
   ortho.on("tileerror",()=>{
     if(!map.hasLayer(ortho))return;
-    el("orthostatus").textContent="ФГИС ЛК не вернула изображение для части карты. Границы и слой «Спутник» доступны независимо.";
+    el("orthostatus").textContent="Часть тайлов ЕЭКО не загрузилась. Для спутникового покрытия включите «ДЗЗ Роскосмоса».";
     el("orthostatus").hidden=false;
   });
   satellite.on("loading",()=>{el("satstatus").hidden=true;});
@@ -72,10 +112,10 @@
     el("satstatus").hidden=false;
   });
   function updateImageStyles() {
-    const satelliteOn=el("satellite").checked;
+    const satelliteOn=satelliteVisible();
     boundary.setStyle({color:satelliteOn?"#e9f0e2":"#879b86",fillOpacity:satelliteOn||el("ortho").checked?0:.65});
-    leases.setStyle(leaseStyle);
-    group.eachLayer(layer=>layer.setStyle(cutStyle));
+    Object.values(leases).forEach(layer=>layer.setStyle(leaseStyle));
+    Object.values(cutLayers).forEach(group=>group.setStyle(cutStyle));
     drawStands();
   }
   el("satellite").onchange=()=>{
@@ -88,6 +128,12 @@
     const on=el("ortho").checked;
     el("orthocredit").hidden=!on;el("orthostatus").hidden=true;
     if(on)ortho.addTo(map);else ortho.remove();
+    updateImageStyles();
+  };
+  el("roscosmos").onchange=()=>{
+    const on=el("roscosmos").checked;
+    el("roscredit").hidden=!on;el("rosstatus").hidden=true;
+    if(on)roscosmos.addTo(map);else roscosmos.remove();
     updateImageStyles();
   };
   const cache=new Map(),pending=new Map();
@@ -119,32 +165,43 @@
     const full=document.createElement("details");full.append(create("summary","Все поля карточки"));
     for(const [k,v] of Object.entries(card))full.append(create("p",(fields[k]||k)+": "+(typeof v==="object"?JSON.stringify(v):v)));
     box.append(full,link("Карточка выдела ФГИС ЛК ↗",official.replace("=CLEARCUT","=TAXATION_PIECE")+encodeURIComponent(oid)));
+    box.append(quarterAudit(q));
+    return box;
+  }
+  function quarterAudit(q) {
     const audit=document.createElement("details"), states={unchecked:"Проверка ещё не проводилась",no_record:"В просмотренном архиве нет записи",single_candidate:"Один кандидат по кварталу",multiple_records:"Несколько договорных записей",multiple_candidates:"Несколько возможных арендаторов",identity_incomplete:"ИНН требует проверки",tract_unresolved:"Требуется уточнить урочище"};
     audit.append(create("summary","Сверка с ЛесЕГАИС"),create("p",states[q[4]]||"Проверка ещё не проводилась"));
     for (const [tenant,inn,date] of q[5]||[]) audit.append(create("p",tenant+" · ИНН "+(inn||"не указан")+" · дата в источнике "+String(date||"").slice(0,10)+" UTC"));
-    box.append(audit);
-    return box;
+    return audit;
   }
   let version=0;
   async function drawStands() {
     const revision=++version;
     qgrid.clearLayers();standLayer.clearLayers();
-    if(!el("stands").checked) {el("standstatus").textContent="";return;}
+    if(!el("stands").checked && !el("quarters").checked) {el("standstatus").textContent="";return;}
     try {
       const all=await quarters();
       if(revision!==version)return;
       const bounds=map.getBounds();
       const visible=all.filter(q=>bounds.intersects([[q[2][1],q[2][0]],[q[2][3],q[2][2]]]));
-      for(const q of visible) L.geoJSON(q[3],{interactive:false,style:{weight:.7,color:"#879b86",fill:false}}).addTo(qgrid);
+      if(el("quarters").checked)for(const q of visible){
+        const outline=L.geoJSON(q[3],{pane:"bedobaStands",style:{weight:1.5,color:satelliteVisible()?"#dce4cb":"#667d67",fill:false}});
+        outline.bindPopup(()=>{
+          const box=create("div","");
+          box.append(create("b","Лесной квартал "+q[1]),create("p","Учётный номер "+q[0]),create("p","Бедобинское участковое лесничество"),quarterAudit(q),link("Источник границы ФГИС ЛК ↗","https://pub.fgislk.gov.ru/map/"));
+          return box;
+        });outline.addTo(qgrid);
+      }
+      if(!el("stands").checked){el("standstatus").textContent="Нажмите на границу квартала, чтобы открыть его карточку.";return;}
       if(map.getZoom()<12 || visible.length>70){el("standstatus").textContent="Приблизьте карту или выберите квартал, чтобы открыть карточки выделов.";return;}
-      el("standstatus").textContent="Загружаются выделы…";
+      if(visible.some(q=>!cache.has(q[0])))el("standstatus").textContent="Загружаются выделы…";
       await Promise.all(visible.map(q=>cache.has(q[0])?null:loadScript("bd_"+q[0].replaceAll(":","_"))));
       if(revision!==version)return;
       let n=0;
       for(const q of visible) for(const row of cache.get(q[0])||[]){
         const lease=mappedQuarter.get(q[0]);
         const blue=lease && isSegezha(lease.owner) && (!lease.labels || lease.labels.includes(Number(row[1])));
-        const image=el("satellite").checked;
+        const image=satelliteVisible();
         const stroke=blue?(image?"#a8e7ff":"#2467aa"):(image?"#e0e7d4":"#687f6e");
         const layer=L.geoJSON(row[4],{pane:"bedobaStands",style:{color:stroke,weight:.85,fillColor:stroke,fillOpacity:image ? .025 : .055}});
         if(!bounds.intersects(layer.getBounds()))continue;
@@ -154,7 +211,7 @@
       el("standstatus").textContent="Выделов в окне карты: "+fmt(n)+". Нажмите на выдел, чтобы открыть таксацию.";
     } catch(err){if(revision===version)el("standstatus").textContent=err.message;console.error(err);}
   }
-  map.on("moveend",drawStands);el("stands").onchange=drawStands;
+  map.on("moveend",drawStands);el("stands").onchange=drawStands;el("quarters").onchange=drawStands;
   el("quarterform").onsubmit=async e=>{
     e.preventDefault();
     try {
@@ -162,8 +219,8 @@
       if(!q){el("standstatus").textContent="Квартал не найден";return;}
       el("stands").checked=true;
       const box=L.latLngBounds([q[2][1],q[2][0]],[q[2][3],q[2][2]]);
-      map.fitBounds(box,{padding:[6,6],maxZoom:14});
-      if(map.getZoom()<12)map.setView(box.getCenter(),12);
+      map.fitBounds(box,{padding:[6,6],maxZoom:14,animate:false});
+      if(map.getZoom()<12)map.setView(box.getCenter(),12,{animate:false});
       drawStands();
     } catch(err){el("standstatus").textContent=err.message;console.error(err);}
   };
@@ -176,7 +233,21 @@
   el("enlarge").onclick=()=>expand(el("enlarge").getAttribute("aria-pressed")==="false");
   document.addEventListener("keydown",e=>{if(e.key==="Escape")expand(false);});
   L.control.scale({position:"bottomleft",imperial:false}).addTo(map);
-  function fullExtent(){map.fitBounds(boundary.getBounds(),{padding:[5,5]});}
+  function fullExtent(){map.fitBounds(districtBounds,{padding:[5,5],animate:false});}
+  function limitOverview() {
+    const size=map.getSize().subtract([10,10]);
+    if(size.x<=0 || size.y<=0)return;
+    const nw=map.project(districtBounds.getNorthWest(),0), se=map.project(districtBounds.getSouthEast(),0);
+    const scale=Math.min(size.x/(se.x-nw.x),size.y/(se.y-nw.y));
+    const step=map.options.zoomSnap;
+    const minimum=Math.floor(map.getScaleZoom(scale,0)/step)*step;
+    const atOverview=map.getZoom()===map.getMinZoom();
+    map.setMinZoom(minimum);
+    if(atOverview)fullExtent();
+  }
+  limitOverview();
+  map.on("resize",limitOverview);
+  new ResizeObserver(()=>map.invalidateSize({pan:false})).observe(el("map"));
   el("fit").onclick=fullExtent;
   function totals(scope,year) {
     const m={};
@@ -207,7 +278,7 @@
   }
   function popup(c,year) {
     const box=document.createElement("div");
-    box.append(create("b","Квартал "+c.q+" · "+c.uid.split(":").at(-1)));
+    box.append(create("b","Лесосека · квартал "+c.q),create("p","Учётный номер "+c.uid));
     const owner=document.createElement("p");
     owner.append(ownerName(c.owner));
     box.append(owner);
@@ -224,26 +295,41 @@
     return box;
   }
   function cutStyle({properties:p}) {
-    const image=el("satellite").checked;
+    const image=satelliteVisible();
     const fillColor=p.current?(image?"#58d29a":"#225f49"):p.likely?(image?"#ffab40":"#a75e1e"):(image?"#edf0e3":"#9ea998");
     const blue=isSegezha(p.owner);
     return {color:blue?(image?"#76d7ff":"#164f97"):fillColor,fillColor,weight:blue?1.6:1.2,fillOpacity:(p.current||p.likely) ? .85 : .32};
   }
+  function updateCutCount(){
+    const visible=new Set();
+    for(const group of Object.values(cutLayers)){
+      if(map.hasLayer(group))group.eachLayer(layer=>visible.add(layer.feature.properties.uid));
+    }
+    el("mapcount").textContent="Включённые слои лесосек за "+el("year").value+" год · "+fmt(visible.size)+" объектов.";
+  }
   function populateMap(scope,year,focus) {
-    group.clearLayers();
-    leases.setStyle(leaseStyle);
+    Object.values(cutLayers).forEach(group=>group.clearLayers());
+    Object.values(leases).forEach(layer=>layer.setStyle(leaseStyle));
+    const extent=L.latLngBounds([]);
     const cuts=data.cuts.filter(c=>scope.includes(c.owner));
     for(const c of cuts) {
       const current=c.years[year][0]>0;
       const likely=year==="2026" && c.extra[0]>0;
-      const feature={type:"Feature",properties:{current,likely,owner:c.owner},geometry:c.geometry};
-      const layer=L.geoJSON(feature,{style:cutStyle});
-      layer.bindPopup(()=>popup(c,year));layer.addTo(group);
+      const categories=[];
+      if(likely)categories.push("probable");
+      if(current)categories.push("observed");
+      if(!categories.length)categories.push("other");
+      for(const key of categories){
+        const feature={type:"Feature",properties:{uid:c.uid,current:key==="observed",likely:key==="probable",owner:c.owner},geometry:c.geometry};
+        cutLayers[key].addData(feature);
+      }
     }
-    const extent=group.getBounds();
-    if(focus)leases.eachLayer(layer=>{if(scope.includes(layer.feature.properties.owner))extent.extend(layer.getBounds());});
-    if(focus && extent.isValid())map.fitBounds(extent,{padding:[12,12],maxZoom:12});else fullExtent();
-    el("mapcount").textContent=fmt(cuts.length)+" лесосек из реестра. Заливка лесосек показывает результат за "+year+" год.";
+    if(focus)Object.values(cutLayers).forEach(group=>{if(group.getLayers().length)extent.extend(group.getBounds());});
+    if(focus)Object.values(leases).forEach(group=>group.eachLayer(layer=>{
+      if(layer.feature.properties.owner!=="unknown" && scope.includes(layer.feature.properties.owner))extent.extend(layer.getBounds());
+    }));
+    if(focus && extent.isValid())map.fitBounds(extent,{padding:[12,12],maxZoom:12,animate:false});else fullExtent();
+    updateCutCount();
   }
   function render() {
     const owner=el("owner").value, scope=owner?[owner]:keys, year=el("year").value;
