@@ -55,21 +55,40 @@
   }).addTo(map);
   const group=L.featureGroup().addTo(map);
   const satellite=L.tileLayer("imagery/{z}/{x}/{y}.webp",{minNativeZoom:7,maxNativeZoom:12,maxZoom:18,
-    bounds:[[58.56,96.70],[59.94,98.99]],noWrap:true,updateWhenIdle:true});
+    bounds:[[58.56,96.70],[59.94,98.99]],noWrap:true,updateWhenIdle:true,zIndex:1});
+  const ortho=L.tileLayer("https://pub.fgislk.gov.ru/plk/mapproxy-eeko/wmts/eeko-orto/webmercator/{z}/{x}/{y}.png",{
+    maxZoom:18,noWrap:true,updateWhenIdle:true,zIndex:2
+  });
+  ortho.on("loading",()=>{el("orthostatus").hidden=true;});
+  ortho.on("tileerror",()=>{
+    if(!map.hasLayer(ortho))return;
+    el("orthostatus").textContent="ФГИС ЛК не вернула изображение для части карты. Границы и слой «Спутник» доступны независимо.";
+    el("orthostatus").hidden=false;
+  });
   satellite.on("loading",()=>{el("satstatus").hidden=true;});
   satellite.on("tileerror",()=>{
     if(!el("satellite").checked)return;
     el("satstatus").textContent="Не все спутниковые тайлы загрузились. Для повторной загрузки выключите и включите подложку.";
     el("satstatus").hidden=false;
   });
-  el("satellite").onchange=()=>{
-    const on=el("satellite").checked;
-    if(on)satellite.addTo(map);else satellite.remove();
-    el("satcredit").hidden=!on;el("satstatus").hidden=true;
-    boundary.setStyle({color:on?"#e9f0e2":"#879b86",fillOpacity:on?0:.65});
+  function updateImageStyles() {
+    const satelliteOn=el("satellite").checked;
+    boundary.setStyle({color:satelliteOn?"#e9f0e2":"#879b86",fillOpacity:satelliteOn||el("ortho").checked?0:.65});
     leases.setStyle(leaseStyle);
     group.eachLayer(layer=>layer.setStyle(cutStyle));
     drawStands();
+  }
+  el("satellite").onchange=()=>{
+    const on=el("satellite").checked;
+    el("satcredit").hidden=!on;el("satstatus").hidden=true;
+    if(on)satellite.addTo(map);else satellite.remove();
+    updateImageStyles();
+  };
+  el("ortho").onchange=()=>{
+    const on=el("ortho").checked;
+    el("orthocredit").hidden=!on;el("orthostatus").hidden=true;
+    if(on)ortho.addTo(map);else ortho.remove();
+    updateImageStyles();
   };
   const cache=new Map(),pending=new Map();
   const qgrid=L.layerGroup().addTo(map), standLayer=L.layerGroup().addTo(map);
