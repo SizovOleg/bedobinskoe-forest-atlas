@@ -35,7 +35,7 @@
   map.setMaxBounds(travelBounds);
   const knownTenure=window.BEDOBA_TENURE.filter(f=>f.properties.owner!=="unknown");
   const mappedQuarter=new Map(knownTenure.map(({properties})=>[properties.uid,properties]));
-  const satelliteVisible=()=>el("satellite").checked || el("roscosmos").checked;
+  const satelliteVisible=()=>el("satellite").checked || el("roscosmos").checked || el("esri").checked;
   function leaseStyle({properties:{owner}}) {
     const image=satelliteVisible(), selection=el("owner").value;
     if(owner==="unknown")return {color:image?"#c8d0c3":"#bac4b8",weight:.65,fillColor:"#eef1e8",fillOpacity:image ? .04 : .27};
@@ -91,20 +91,18 @@
   }
   const satellite=L.tileLayer("imagery/{z}/{x}/{y}.webp",{minNativeZoom:7,maxNativeZoom:12,maxZoom:18,
     bounds:[[58.56,96.70],[59.94,98.99]],noWrap:true,updateWhenIdle:true,zIndex:1});
-  const ortho=L.tileLayer("https://pub.fgislk.gov.ru/plk/mapproxy-eeko/wmts/eeko-orto/webmercator/{z}/{x}/{y}.png",{
-    bounds:travelBounds,maxZoom:18,noWrap:true,updateWhenIdle:true,zIndex:3
+  L.control.attribution({prefix:false}).addTo(map);
+  const esri=L.tileLayer("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{
+    bounds:travelBounds,maxZoom:18,noWrap:true,updateWhenIdle:true,zIndex:3,
+    attribution:'<a href="https://www.esri.com/" target="_blank" rel="noopener">Powered by Esri</a> | Esri, Vantor, Earthstar Geographics, and the GIS User Community'
   });
   const roscosmos=L.tileLayer("https://maps.ntsomz.ru/tile_service/tiles/{z}/{x}/{y}.jpeg",{
     bounds:travelBounds,maxZoom:18,noWrap:true,updateWhenIdle:true,zIndex:2
   });
   roscosmos.on("loading",()=>{el("rosstatus").hidden=true;});
   roscosmos.on("tileerror",()=>{if(map.hasLayer(roscosmos))el("rosstatus").hidden=false;});
-  ortho.on("loading",()=>{el("orthostatus").hidden=true;});
-  ortho.on("tileerror",()=>{
-    if(!map.hasLayer(ortho))return;
-    el("orthostatus").textContent="Часть тайлов ЕЭКО не загрузилась. Для спутникового покрытия включите «ДЗЗ Роскосмоса».";
-    el("orthostatus").hidden=false;
-  });
+  esri.on("loading",()=>{el("esristatus").hidden=true;});
+  esri.on("tileerror",()=>{if(map.hasLayer(esri))el("esristatus").hidden=false;});
   satellite.on("loading",()=>{el("satstatus").hidden=true;});
   satellite.on("tileerror",()=>{
     if(!el("satellite").checked)return;
@@ -113,7 +111,7 @@
   });
   function updateImageStyles() {
     const satelliteOn=satelliteVisible();
-    boundary.setStyle({color:satelliteOn?"#e9f0e2":"#879b86",fillOpacity:satelliteOn||el("ortho").checked?0:.65});
+    boundary.setStyle({color:satelliteOn?"#e9f0e2":"#879b86",fillOpacity:satelliteOn?0:.65});
     Object.values(leases).forEach(layer=>layer.setStyle(leaseStyle));
     Object.values(cutLayers).forEach(group=>group.setStyle(cutStyle));
     drawStands();
@@ -124,10 +122,9 @@
     if(on)satellite.addTo(map);else satellite.remove();
     updateImageStyles();
   };
-  el("ortho").onchange=()=>{
-    const on=el("ortho").checked;
-    el("orthocredit").hidden=!on;el("orthostatus").hidden=true;
-    if(on)ortho.addTo(map);else ortho.remove();
+  el("esri").onchange=()=>{
+    el("esristatus").hidden=true;
+    if(el("esri").checked)esri.addTo(map);else esri.remove();
     updateImageStyles();
   };
   el("roscosmos").onchange=()=>{
